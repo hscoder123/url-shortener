@@ -1,0 +1,73 @@
+from logging.config import fileConfig
+
+from sqlalchemy import pool
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import async_engine_from_config
+
+from alembic import context
+
+from app.core.config import settings
+from app.core.database import Base
+
+# Import all models so Alembic can "see" them
+import app.models.user  # IMPORTANT: add all future models here
+import app.models.url  # IMPORTANT: add all future models here
+
+config = context.config
+
+# Logging
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
+
+target_metadata = Base.metadata
+
+
+# -------------------------
+# OFFLINE MODE
+# -------------------------
+def run_migrations_offline():
+    # Offline uses sync engine, so strip asyncpg
+    url = settings.database_url.replace("+asyncpg", "+psycopg2")
+    context.configure(
+        url=url,
+        target_metadata=target_metadata,
+        literal_binds=True,
+        compare_type=True,
+        include_schemas=True,
+        dialect_opts={"paramstyle": "named"},
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+def run_migrations_online():
+    configuration = config.get_section(config.config_ini_section)
+    configuration["sqlalchemy.url"] = settings.database_url
+
+    connectable = async_engine_from_config(
+        configuration,
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+
+    def do_run_migrations(connection: Connection):  # regular def, not async
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            compare_type=True,
+            include_schemas=True,
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+
+    import asyncio
+
+    async def run_async():
+        async with connectable.connect() as connection:
+            await connection.run_sync(do_run_migrations)
+
+    asyncio.run(run_async())
+    
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    run_migrations_online()
